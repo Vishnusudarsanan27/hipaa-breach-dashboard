@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BreachSignal
 
-## Getting Started
+BreachSignal is a HIPAA mega-breach risk prediction dashboard. It estimates the
+likelihood that a reported incident affects 100,000 or more individuals and
+shows the model's top TreeSHAP feature contributions.
 
-First, run the development server:
+The interface sends structured incident categories and boolean flags only. It
+does not ask for incident descriptions or patient information. Do not submit
+protected health information (PHI). This model is decision support, not legal
+advice, an incident-response determination, or a claim of HIPAA compliance.
+
+## Run locally
+
+Install the JavaScript dependencies with `npm install`. Start the Python API in
+one terminal:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+python3 api/predict.py
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+In another terminal, start Next.js with its local API proxy enabled:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+PREDICTION_API_ORIGIN=http://127.0.0.1:8765 npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open [http://localhost:3000](http://localhost:3000). The Python service also
+accepts direct requests at `http://127.0.0.1:8765/api/predict`.
 
-## Learn More
+## Prediction API
 
-To learn more about Next.js, take a look at the following resources:
+- `GET /api/predict` returns feature vocabularies and model metadata.
+- `POST /api/predict` accepts `entity_type`, `business_associate`,
+  `breach_type`, `locations`, `has_description`, and `concerns`.
+- Use `["none"]` for `concerns` when no known concern is selected.
+- The response includes the calibrated probability, historical baseline rate,
+  raw score, base value, and SHAP contributions sorted by absolute magnitude.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The Vercel Python function is `api/predict.py`; `vercel.json` bundles the
+`model/` artifacts with it. Locally, the same handler can be run directly with
+Python without additional packages.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Validation
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run lint
+npm run build
+python3 -m unittest discover -s tests
+```
