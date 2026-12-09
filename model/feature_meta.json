@@ -1,0 +1,76 @@
+{
+  "feature_names": [
+    "entity_type=Business Associate",
+    "entity_type=Health Plan",
+    "entity_type=Healthcare Clearing House",
+    "entity_type=Healthcare Provider",
+    "entity_type=Unknown",
+    "business_associate",
+    "breach_type=Hacking/IT Incident",
+    "breach_type=Improper Disposal",
+    "breach_type=Loss",
+    "breach_type=Other",
+    "breach_type=Theft",
+    "breach_type=Unauthorized Access/Disclosure",
+    "breach_type=Unknown",
+    "location=Desktop Computer",
+    "location=Electronic Medical Record",
+    "location=Email",
+    "location=Laptop",
+    "location=Network Server",
+    "location=Other",
+    "location=Other Portable Electronic Device",
+    "location=Paper/Films",
+    "n_locations",
+    "has_description",
+    "concern=ransomware",
+    "concern=phishing",
+    "concern=misconfiguration",
+    "concern=file_transfer_tool",
+    "concern=insider",
+    "concern=lost_stolen_device"
+  ],
+  "entity_types": [
+    "Business Associate",
+    "Health Plan",
+    "Healthcare Clearing House",
+    "Healthcare Provider",
+    "Unknown"
+  ],
+  "breach_types": [
+    "Hacking/IT Incident",
+    "Improper Disposal",
+    "Loss",
+    "Other",
+    "Theft",
+    "Unauthorized Access/Disclosure",
+    "Unknown"
+  ],
+  "locations": [
+    "Desktop Computer",
+    "Electronic Medical Record",
+    "Email",
+    "Laptop",
+    "Network Server",
+    "Other",
+    "Other Portable Electronic Device",
+    "Paper/Films"
+  ],
+  "concerns": [
+    "ransomware",
+    "phishing",
+    "misconfiguration",
+    "file_transfer_tool",
+    "insider",
+    "lost_stolen_device"
+  ],
+  "threshold": 100000,
+  "calibration": {
+    "a": 1.1863127124215946,
+    "b": -0.4104037692947085
+  },
+  "train_rows": 8116,
+  "positive_rate": 0.34635288319369145,
+  "cv_pr_auc": 0.5276342815024925,
+  "cv_roc_auc": 0.7197118429651118
+}
