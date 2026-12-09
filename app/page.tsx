@@ -41,6 +41,15 @@ type Prediction = {
   contributions: Contribution[];
 };
 
+type PredictionProfile = {
+  entityType: string;
+  isBusinessAssociate: boolean;
+  breachType: string;
+  locations: string[];
+  hasDescription: boolean;
+  concerns: string[];
+};
+
 const API_PATH = "/api/predict";
 
 function featureLabel(feature: string) {
@@ -66,8 +75,13 @@ export default function Home() {
   const [hasDescription, setHasDescription] = useState(false);
   const [concerns, setConcerns] = useState<string[]>([]);
   const [prediction, setPrediction] = useState<Prediction | null>(null);
+  const [predictionProfile, setPredictionProfile] =
+    useState<PredictionProfile | null>(null);
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [explanation, setExplanation] = useState("");
+  const [explanationError, setExplanationError] = useState("");
+  const [isExplaining, setIsExplaining] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,6 +111,17 @@ export default function Home() {
     ...strongestContributions.map((item) => Math.abs(item.value)),
     0.0001,
   );
+  const currentProfile: PredictionProfile = {
+    entityType,
+    isBusinessAssociate: businessAssociate,
+    breachType,
+    locations,
+    hasDescription,
+    concerns,
+  };
+  const profileIsStale =
+    predictionProfile !== null &&
+    JSON.stringify(currentProfile) !== JSON.stringify(predictionProfile);
 
   function toggleValue(
     value: string,
@@ -112,25 +137,37 @@ export default function Home() {
 
   async function submitPrediction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!metadata || isSubmitting) return;
+    if (!metadata || isSubmitting || isExplaining) return;
     if (locations.length === 0) {
       setError("Select at least one location to continue.");
       return;
     }
 
     setError("");
+    setPrediction(null);
+    setPredictionProfile(null);
+    setExplanation("");
+    setExplanationError("");
     setIsSubmitting(true);
+    const profile: PredictionProfile = {
+      entityType,
+      isBusinessAssociate: businessAssociate,
+      breachType,
+      locations: [...locations],
+      hasDescription,
+      concerns: [...concerns],
+    };
     try {
       const response = await fetch(API_PATH, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          entity_type: entityType,
-          business_associate: businessAssociate,
-          breach_type: breachType,
-          locations,
-          has_description: hasDescription,
-          concerns: concerns.length ? concerns : ["none"],
+          entity_type: profile.entityType,
+          business_associate: profile.isBusinessAssociate,
+          breach_type: profile.breachType,
+          locations: profile.locations,
+          has_description: profile.hasDescription,
+          concerns: profile.concerns.length ? profile.concerns : ["none"],
         }),
       });
       const result = await response.json();
@@ -138,12 +175,60 @@ export default function Home() {
         throw new Error(result.error ?? "Prediction request failed.");
       }
       setPrediction(result as Prediction);
+      setPredictionProfile(profile);
     } catch (cause: unknown) {
       setError(
         cause instanceof Error ? cause.message : "Prediction request failed.",
       );
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function requestExplanation() {
+    if (!prediction || !predictionProfile || isExplaining || profileIsStale) return;
+
+    setExplanation("");
+    setExplanationError("");
+    setIsExplaining(true);
+    try {
+      const response = await fetch("/api/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entityType: predictionProfile.entityType,
+          isBusinessAssociate: predictionProfile.isBusinessAssociate,
+          breachType: predictionProfile.breachType,
+          location: predictionProfile.locations,
+          concern: predictionProfile.concerns.length
+            ? predictionProfile.concerns
+            : ["none"],
+          probability: prediction.calibrated_probability,
+          baselineRate: prediction.baseline_rate,
+          topFactors: prediction.contributions.slice(0, 6),
+        }),
+      });
+      const result = (await response.json()) as {
+        explanation?: unknown;
+        error?: unknown;
+      };
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string"
+            ? result.error
+            : "AI explanation request failed.",
+        );
+      }
+      if (typeof result.explanation !== "string" || !result.explanation.trim()) {
+        throw new Error("AI Gateway returned no explanation.");
+      }
+      setExplanation(result.explanation);
+    } catch (cause: unknown) {
+      setExplanationError(
+        cause instanceof Error ? cause.message : "AI explanation request failed.",
+      );
+    } finally {
+      setIsExplaining(false);
     }
   }
 
@@ -334,7 +419,7 @@ export default function Home() {
               <button
                 className="submit-button"
                 type="submit"
-                disabled={!metadata || isSubmitting}
+                disabled={!metadata || isSubmitting || isExplaining}
               >
                 {isSubmitting ? (
                   <LoaderCircle className="spin" size={18} />
@@ -457,6 +542,41 @@ export default function Home() {
                   Positive values push the raw score higher; negative values
                   push it lower. These are not percentage-point changes.
                 </p>
+                <button
+                  className="explain-button"
+                  type="button"
+                  onClick={requestExplanation}
+                  disabled={isExplaining || profileIsStale}
+                >
+                  {isExplaining ? (
+                    <LoaderCircle className="spin" size={16} />
+                  ) : (
+                    <Sparkles size={16} />
+                  )}
+                  {isExplaining ? "Preparing analyst summary…" : "Generate analyst summary"}
+                </button>
+                <p className="external-sharing-note">
+                  Sends only structured incident categories, risk probability,
+                  and top SHAP values to Vercel AI Gateway. No free text or PHI
+                  is included.
+                </p>
+                {profileIsStale && (
+                  <p className="explanation-error" role="status">
+                    Recalculate risk before generating a summary for the changed
+                    profile.
+                  </p>
+                )}
+                {explanationError && (
+                  <p className="explanation-error" role="alert">
+                    {explanationError}
+                  </p>
+                )}
+                {explanation && (
+                  <div className="analyst-summary">
+                    <h3>Analyst summary</h3>
+                    <p>{explanation}</p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="drivers-empty">
