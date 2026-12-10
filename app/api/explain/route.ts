@@ -140,9 +140,9 @@ export async function POST(request: Request) {
     return jsonResponse({ error: "Invalid risk assessment data." }, 400);
   }
 
-  const apiKey = process.env.AI_GATEWAY_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
-    return jsonResponse({ error: "AI Gateway is not configured on the server." }, 500);
+    return jsonResponse({ error: "Groq is not configured on the server." }, 500);
   }
 
   const prompt = [
@@ -160,14 +160,14 @@ export async function POST(request: Request) {
 
   let response: Response;
   try {
-    response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+    response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "openai/gpt-4o-mini",
+        model: "llama-3.3-70b-versatile",
         temperature: 0.3,
         messages: [
           {
@@ -183,14 +183,14 @@ export async function POST(request: Request) {
   } catch (error) {
     const status = error instanceof Error && error.name === "TimeoutError" ? 504 : 502;
     return jsonResponse(
-      { error: status === 504 ? "AI Gateway request timed out." : "AI Gateway is unavailable." },
+      { error: status === 504 ? "Groq request timed out." : "Groq is unavailable." },
       status,
     );
   }
 
   if (!response.ok) {
     return jsonResponse(
-      { error: `AI Gateway request failed with status ${response.status}.` },
+      { error: `Groq request failed with status ${response.status}.` },
       502,
     );
   }
@@ -199,15 +199,15 @@ export async function POST(request: Request) {
   try {
     gatewayData = await response.json();
   } catch {
-    return jsonResponse({ error: "AI Gateway returned an invalid response." }, 502);
+    return jsonResponse({ error: "Groq returned an invalid response." }, 502);
   }
 
   if (!isRecord(gatewayData) || !Array.isArray(gatewayData.choices)) {
-    return jsonResponse({ error: "AI Gateway returned an invalid response." }, 502);
+    return jsonResponse({ error: "Groq returned an invalid response." }, 502);
   }
   const firstChoice = gatewayData.choices[0];
   if (!isRecord(firstChoice) || !isRecord(firstChoice.message)) {
-    return jsonResponse({ error: "AI Gateway returned no explanation." }, 502);
+    return jsonResponse({ error: "Groq returned no explanation." }, 502);
   }
   const explanation = firstChoice.message.content;
   if (
@@ -215,7 +215,7 @@ export async function POST(request: Request) {
     explanation.trim().length === 0 ||
     explanation.length > 4_000
   ) {
-    return jsonResponse({ error: "AI Gateway returned an invalid explanation." }, 502);
+    return jsonResponse({ error: "Groq returned an invalid explanation." }, 502);
   }
 
   return jsonResponse({ explanation: explanation.trim() }, 200);
