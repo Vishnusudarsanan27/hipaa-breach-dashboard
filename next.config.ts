@@ -9,8 +9,8 @@ const nextConfig: NextConfig = {
     if (!predictionApiOrigin) return [];
     return [
       {
-        source: "/api/:path*",
-        destination: `${predictionApiOrigin}/api/:path*`,
+        source: "/api/predict",
+        destination: `${predictionApiOrigin}/api/predict`,
       },
     ];
   },

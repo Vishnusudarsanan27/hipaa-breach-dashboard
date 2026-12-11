@@ -220,7 +220,7 @@ export default function Home() {
         );
       }
       if (typeof result.explanation !== "string" || !result.explanation.trim()) {
-        throw new Error("AI Gateway returned no explanation.");
+        throw new Error("Groq returned no explanation.");
       }
       setExplanation(result.explanation);
     } catch (cause: unknown) {
@@ -557,8 +557,7 @@ export default function Home() {
                 </button>
                 <p className="external-sharing-note">
                   Sends only structured incident categories, risk probability,
-                  and top SHAP values to Vercel AI Gateway. No free text or PHI
-                  is included.
+                  and top SHAP values to Groq. No free text or PHI is included.
                 </p>
                 {profileIsStale && (
                   <p className="explanation-error" role="status">

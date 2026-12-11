@@ -43,12 +43,13 @@ Python without additional packages.
 ## Optional AI summary
 
 The dashboard can request a two-paragraph analyst summary through
-`POST /api/explain`. Configure the server-only `AI_GATEWAY_API_KEY` environment
+`POST /api/explain`. Configure the server-only `GROQ_API_KEY` environment
 variable to enable it. The route validates incident categories and model
 features against `model/feature_meta.json`; it sends only those structured
-values, the calibrated probability, and top SHAP values to Vercel AI Gateway.
-No free-text incident description or PHI is collected or forwarded. The
-dashboard discloses this external transfer next to the explicit summary button.
+values, the calibrated probability, and top SHAP values to Groq using the
+`llama-3.3-70b-versatile` model. No free-text incident description or PHI is
+collected or forwarded. The dashboard discloses this external transfer next to
+the explicit summary button.
 
 ## Validation
 
