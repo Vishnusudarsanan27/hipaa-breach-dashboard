@@ -167,8 +167,13 @@ export async function POST(request: Request) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        temperature: 0.3,
+        model: "qwen/qwen3.8-27b",
+        temperature: 0.6,
+        max_completion_tokens: 2048,
+        top_p: 0.95,
+        reasoning_effort: "default",
+        reasoning_format: "hidden",
+        stream: false,
         messages: [
           {
             role: "system",

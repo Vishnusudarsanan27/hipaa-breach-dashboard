@@ -47,7 +47,7 @@ The dashboard can request a two-paragraph analyst summary through
 variable to enable it. The route validates incident categories and model
 features against `model/feature_meta.json`; it sends only those structured
 values, the calibrated probability, and top SHAP values to Groq using the
-`llama-3.3-70b-versatile` model. No free-text incident description or PHI is
+`qwen/qwen3.8-27b` model. No free-text incident description or PHI is
 collected or forwarded. The dashboard discloses this external transfer next to
 the explicit summary button.
 
