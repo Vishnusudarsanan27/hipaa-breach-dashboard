@@ -2,3 +2,6 @@ pandas>=2.2
 numpy>=1.26
 scikit-learn>=1.5
 scipy>=1.13
+# Optional for extended tree-booster bake-off (auto-detected by ml/train.py):
+# lightgbm>=4.0
+# catboost>=1.2

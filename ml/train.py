@@ -22,10 +22,25 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize_scalar
+from sklearn.ensemble import (
+    GradientBoostingClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestClassifier,
+)
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from sklearn.model_selection import GroupKFold
+
+try:
+    import lightgbm as lgb  # type: ignore[import-not-found]
+except ImportError:
+    lgb = None
+
+try:
+    from catboost import CatBoostClassifier  # type: ignore[import-not-found]
+except ImportError:
+    CatBoostClassifier = None
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -328,6 +343,374 @@ def eval_probs(y_true: np.ndarray, probs: np.ndarray) -> dict[str, float]:
     }
 
 
+def bootstrap_metric_cis(
+    y_true: np.ndarray,
+    probs: np.ndarray,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, list[float]]:
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    rocs: list[float] = []
+    prs: list[float] = []
+    briers: list[float] = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        yb = y_true[idx]
+        if yb.min() == yb.max():
+            continue
+        pb = probs[idx]
+        rocs.append(float(roc_auc_score(yb, pb)))
+        prs.append(float(average_precision_score(yb, pb)))
+        briers.append(float(brier_score_loss(yb, pb)))
+    return {
+        "roc_auc_ci95": [round(float(np.quantile(rocs, 0.025)), 4), round(float(np.quantile(rocs, 0.975)), 4)],
+        "pr_auc_ci95": [round(float(np.quantile(prs, 0.025)), 4), round(float(np.quantile(prs, 0.975)), 4)],
+        "brier_ci95": [round(float(np.quantile(briers, 0.025)), 4), round(float(np.quantile(briers, 0.975)), 4)],
+    }
+
+
+def paired_bootstrap_delta(
+    y_true: np.ndarray,
+    probs_ref: np.ndarray,
+    probs_cand: np.ndarray,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Paired bootstrap difference (candidate - reference) on temporal holdout."""
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    d_roc: list[float] = []
+    d_pr: list[float] = []
+    d_brier: list[float] = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        yb = y_true[idx]
+        if yb.min() == yb.max():
+            continue
+        d_roc.append(
+            float(roc_auc_score(yb, probs_cand[idx]) - roc_auc_score(yb, probs_ref[idx]))
+        )
+        d_pr.append(
+            float(
+                average_precision_score(yb, probs_cand[idx])
+                - average_precision_score(yb, probs_ref[idx])
+            )
+        )
+        d_brier.append(
+            float(brier_score_loss(yb, probs_cand[idx]) - brier_score_loss(yb, probs_ref[idx]))
+        )
+    return {
+        "delta_roc_auc": round(
+            float(roc_auc_score(y_true, probs_cand) - roc_auc_score(y_true, probs_ref)), 4
+        ),
+        "delta_roc_auc_ci95": [
+            round(float(np.quantile(d_roc, 0.025)), 4),
+            round(float(np.quantile(d_roc, 0.975)), 4),
+        ],
+        "delta_pr_auc": round(
+            float(
+                average_precision_score(y_true, probs_cand)
+                - average_precision_score(y_true, probs_ref)
+            ),
+            4,
+        ),
+        "delta_pr_auc_ci95": [
+            round(float(np.quantile(d_pr, 0.025)), 4),
+            round(float(np.quantile(d_pr, 0.975)), 4),
+        ],
+        "delta_brier": round(
+            float(brier_score_loss(y_true, probs_cand) - brier_score_loss(y_true, probs_ref)), 4
+        ),
+        "delta_brier_ci95": [
+            round(float(np.quantile(d_brier, 0.025)), 4),
+            round(float(np.quantile(d_brier, 0.975)), 4),
+        ],
+    }
+
+
+def evaluate_calibration(y_true: np.ndarray, probs: np.ndarray, n_bins: int = 10) -> dict[str, Any]:
+    """Reliability decile bins, Expected Calibration Error (ECE), and calibration slope/intercept."""
+    clipped = np.clip(probs, 1e-6, 1.0 - 1e-6)
+    logits = np.log(clipped / (1.0 - clipped))
+
+    # Logistic calibration model: logit(P(Y=1)) = a + b * logit(p)
+    cal_lr = LogisticRegression(C=1e6, max_iter=1000)
+    cal_lr.fit(logits.reshape(-1, 1), y_true)
+    cal_slope = float(cal_lr.coef_[0][0])
+    cal_intercept = float(cal_lr.intercept_[0])
+
+    # Equal-frequency (quantile) bins for stable reliability estimates
+    edges = np.quantile(clipped, np.linspace(0.0, 1.0, n_bins + 1))
+    edges[0] = 0.0
+    edges[-1] = 1.0 + 1e-9
+    bin_ids = np.digitize(clipped, edges[1:-1], right=False)
+
+    bins: list[dict[str, Any]] = []
+    ece = 0.0
+    n_total = len(y_true)
+    for b in range(n_bins):
+        mask = bin_ids == b
+        cnt = int(mask.sum())
+        if cnt == 0:
+            continue
+        mean_p = float(clipped[mask].mean())
+        obs = float(y_true[mask].mean())
+        gap = abs(mean_p - obs)
+        ece += (cnt / n_total) * gap
+        bins.append(
+            {
+                "bin": b + 1,
+                "n": cnt,
+                "mean_predicted_prob": round(mean_p, 4),
+                "observed_rate": round(obs, 4),
+                "abs_gap": round(gap, 4),
+            }
+        )
+
+    return {
+        "ece": round(float(ece), 4),
+        "calibration_slope": round(cal_slope, 4),
+        "calibration_intercept": round(cal_intercept, 4),
+        "mean_predicted_prob": round(float(clipped.mean()), 4),
+        "observed_base_rate": round(float(y_true.mean()), 4),
+        "reliability_bins": bins,
+    }
+
+
+def evaluate_triage_utility(y_true: np.ndarray, probs: np.ndarray) -> dict[str, Any]:
+    """Top-k% escalation table and decision-curve net benefit on the temporal holdout."""
+    n = len(y_true)
+    total_pos = int(y_true.sum())
+    total_neg = n - total_pos
+    base_rate = total_pos / n
+
+    order = np.argsort(-probs, kind="mergesort")
+    y_sorted = y_true[order]
+    p_sorted = probs[order]
+
+    top_k_table: list[dict[str, Any]] = []
+    for pct in (10, 20, 30, 40, 50):
+        k = max(1, int(round(n * (pct / 100.0))))
+        tp = int(y_sorted[:k].sum())
+        fp = k - tp
+        recall = tp / total_pos if total_pos > 0 else 0.0
+        precision = tp / k
+        specificity = (total_neg - fp) / total_neg if total_neg > 0 else 0.0
+        lift = precision / base_rate if base_rate > 0 else 0.0
+        top_k_table.append(
+            {
+                "top_pct": pct,
+                "n_flagged": k,
+                "threshold_prob": round(float(p_sorted[k - 1]), 4),
+                "mega_breaches_caught": tp,
+                "total_mega_breaches": total_pos,
+                "recall": round(float(recall), 4),
+                "precision": round(float(precision), 4),
+                "specificity": round(float(specificity), 4),
+                "lift_over_base_rate": round(float(lift), 2),
+            }
+        )
+
+    decision_curve: list[dict[str, Any]] = []
+    for pt in (0.05, 0.10, 0.15, 0.20, 0.25, 0.30):
+        flagged = probs >= pt
+        tp = int((flagged & (y_true == 1)).sum())
+        fp = int((flagged & (y_true == 0)).sum())
+        odds_weight = pt / (1.0 - pt)
+        nb_model = (tp / n) - (fp / n) * odds_weight
+        nb_all = base_rate - (1.0 - base_rate) * odds_weight
+        decision_curve.append(
+            {
+                "threshold_prob": pt,
+                "pct_flagged": round(float(flagged.mean()), 4),
+                "net_benefit_model": round(float(nb_model), 4),
+                "net_benefit_escalate_all": round(float(nb_all), 4),
+                "net_benefit_escalate_none": 0.0,
+            }
+        )
+
+    return {
+        "n_test": n,
+        "total_mega_breaches": total_pos,
+        "base_rate": round(float(base_rate), 4),
+        "top_k_escalation": top_k_table,
+        "decision_curve": decision_curve,
+    }
+
+
+def _fit_predict_candidate(
+    model_key: str,
+    X_fit: np.ndarray,
+    y_fit: np.ndarray,
+    X_eval: np.ndarray,
+    sample_weight: np.ndarray | None = None,
+) -> np.ndarray:
+    if model_key == "l2_logistic_regression":
+        clf = LogisticRegression(C=1.0, max_iter=1000)
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        if sample_weight is not None:
+            delta = recalibrate_intercept(clf.decision_function(X_fit), y_fit, sample_weight)
+            logits = clf.decision_function(X_eval) + delta
+            return 1.0 / (1.0 + np.exp(-np.clip(logits, -30, 30)))
+        return clf.predict_proba(X_eval)[:, 1]
+
+    if model_key == "hist_gradient_boosting":
+        clf = HistGradientBoostingClassifier(
+            max_iter=200,
+            learning_rate=0.05,
+            max_leaf_nodes=15,
+            min_samples_leaf=30,
+            l2_regularization=1.0,
+            random_state=42,
+        )
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        return clf.predict_proba(X_eval)[:, 1]
+
+    if model_key == "gradient_boosting":
+        clf = GradientBoostingClassifier(
+            n_estimators=150,
+            learning_rate=0.05,
+            max_depth=3,
+            min_samples_leaf=30,
+            random_state=42,
+        )
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        return clf.predict_proba(X_eval)[:, 1]
+
+    if model_key == "random_forest":
+        clf = RandomForestClassifier(
+            n_estimators=300,
+            max_depth=8,
+            min_samples_leaf=20,
+            random_state=42,
+            n_jobs=-1,
+        )
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        return clf.predict_proba(X_eval)[:, 1]
+
+    if model_key == "lightgbm" and lgb is not None:
+        clf = lgb.LGBMClassifier(
+            n_estimators=150,
+            learning_rate=0.05,
+            num_leaves=15,
+            min_child_samples=30,
+            reg_lambda=1.0,
+            random_state=42,
+            verbose=-1,
+        )
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        return clf.predict_proba(X_eval)[:, 1]
+
+    if model_key == "catboost" and CatBoostClassifier is not None:
+        clf = CatBoostClassifier(
+            iterations=200,
+            learning_rate=0.05,
+            depth=4,
+            l2_leaf_reg=5.0,
+            random_seed=42,
+            verbose=0,
+        )
+        clf.fit(X_fit, y_fit, sample_weight=sample_weight)
+        return clf.predict_proba(X_eval)[:, 1]
+
+    raise ValueError(f"Unknown or unavailable model_key: {model_key}")
+
+
+def run_model_bakeoff(df: pd.DataFrame, include_org_profile: bool = True) -> dict[str, Any]:
+    """Reproducible head-to-head model comparison on identical clean features,
+    with 95% bootstrap CIs, paired deltas vs. L2 Logistic Regression, calibration,
+    triage-utility table, and an in-sample information-ceiling check."""
+    train_mask = (df["year"] <= 2023).to_numpy()
+    test_mask = (df["year"] >= 2024).to_numpy()
+
+    X, _ = build_feature_matrix(
+        df, include_org_profile=include_org_profile, include_leakage_flags=False
+    )
+    y = df["mega"].to_numpy()
+    groups = df["entity_key"].to_numpy()
+
+    X_tr, y_tr, g_tr = X[train_mask], y[train_mask], groups[train_mask]
+    X_te, y_te = X[test_mask], y[test_mask]
+
+    ref_date_tr = df.loc[train_mask, "submission_date"].max()
+    w_tr = compute_time_weights(
+        df.loc[train_mask, "submission_date"], ref_date_tr, HALF_LIFE_DAYS
+    )
+
+    candidate_keys = [
+        "l2_logistic_regression",
+        "hist_gradient_boosting",
+        "gradient_boosting",
+        "random_forest",
+    ]
+    if lgb is not None:
+        candidate_keys.append("lightgbm")
+    if CatBoostClassifier is not None:
+        candidate_keys.append("catboost")
+
+    gkf = GroupKFold(n_splits=5)
+    models_out: dict[str, Any] = {}
+    te_probs_by_model: dict[str, np.ndarray] = {}
+
+    for key in candidate_keys:
+        oof = np.zeros(len(y_tr), dtype=float)
+        for fit_idx, val_idx in gkf.split(X_tr, y_tr, g_tr):
+            oof[val_idx] = _fit_predict_candidate(
+                key, X_tr[fit_idx], y_tr[fit_idx], X_tr[val_idx], sample_weight=None
+            )
+        cv_m = eval_probs(y_tr, oof)
+
+        te_probs = _fit_predict_candidate(key, X_tr, y_tr, X_te, sample_weight=w_tr)
+        te_probs_by_model[key] = te_probs
+        te_m = eval_probs(y_te, te_probs)
+        te_ci = bootstrap_metric_cis(y_te, te_probs, n_boot=1000, seed=42)
+        te_cal = evaluate_calibration(y_te, te_probs, n_bins=10)
+
+        models_out[key] = {
+            "entity_grouped_cv_le2023": cv_m,
+            "temporal_holdout_2024_2026": {
+                **te_m,
+                **te_ci,
+                "ece": te_cal["ece"],
+                "calibration_slope": te_cal["calibration_slope"],
+                "calibration_intercept": te_cal["calibration_intercept"],
+            },
+        }
+
+    ref_probs = te_probs_by_model["l2_logistic_regression"]
+    for key in candidate_keys:
+        if key == "l2_logistic_regression":
+            continue
+        models_out[key]["paired_delta_vs_l2_logistic_2024_2026"] = paired_bootstrap_delta(
+            y_te, ref_probs, te_probs_by_model[key], n_boot=1000, seed=42
+        )
+
+    # Information-ceiling check: in-sample empirical positive rate per exact feature vector
+    row_keys = [tuple(row.tolist()) for row in X_tr]
+    lookup_df = pd.DataFrame({"k": row_keys, "y": y_tr})
+    in_sample_probs = lookup_df.groupby("k")["y"].transform("mean").to_numpy()
+    ceiling = {
+        "distinct_feature_combinations_train": int(lookup_df["k"].nunique()),
+        "in_sample_upper_bound_roc_auc": round(float(roc_auc_score(y_tr, in_sample_probs)), 4),
+        "in_sample_upper_bound_pr_auc": round(
+            float(average_precision_score(y_tr, in_sample_probs)), 4
+        ),
+    }
+
+    return {
+        "models_evaluated": candidate_keys,
+        "optional_packages_detected": {
+            "lightgbm": lgb is not None,
+            "catboost": CatBoostClassifier is not None,
+        },
+        "models": models_out,
+        "information_ceiling_train": ceiling,
+        "deployed_model_calibration_2024_2026": evaluate_calibration(y_te, ref_probs, n_bins=10),
+        "deployed_model_triage_utility_2024_2026": evaluate_triage_utility(y_te, ref_probs),
+    }
+
+
 def strip_leakage_text(text_series: pd.Series) -> pd.Series:
     stripped = text_series.str.replace(r"\b\d[\d,\.]*\b", " ", regex=True)
     stripped = stripped.str.replace(
@@ -592,6 +975,8 @@ def main() -> None:
         df_primary, include_org_profile=True
     )
 
+    model_bakeoff = run_model_bakeoff(df_primary, include_org_profile=True)
+
     audit_results = {
         "consort_flow": flow,
         "primary_rows": int(len(df_primary)),
@@ -599,6 +984,7 @@ def main() -> None:
         "org_profile_distribution": df_primary["org_profile"].value_counts().to_dict(),
         "benchmarks": benchmarks,
         "placeholder_sensitivity": placeholder_sensitivity,
+        "model_bakeoff": model_bakeoff,
         "conformal_size_intervals": conformal_eval,
     }
 
