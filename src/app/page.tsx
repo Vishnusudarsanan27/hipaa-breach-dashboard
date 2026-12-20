@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -15,47 +15,27 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-
-type FeatureMeta = {
-  feature_names: string[];
-  entity_types: string[];
-  breach_types: string[];
-  locations: string[];
-  concerns: string[];
-  threshold: number;
-  positive_rate: number;
-  cv_pr_auc: number;
-  cv_roc_auc: number;
-};
-
-type Contribution = {
-  feature: string;
-  value: number;
-};
-
-type Prediction = {
-  calibrated_probability: number;
-  baseline_rate: number;
-  raw_score: number;
-  base_value: number;
-  contributions: Contribution[];
-};
+import {
+  formatFeatureLabel,
+  formatLogOdds,
+  modelMetadata,
+  scoreRisk,
+  type RiskPrediction,
+} from "@/lib/riskEngine";
 
 type PredictionProfile = {
   entityType: string;
+  orgProfile: string;
   isBusinessAssociate: boolean;
   breachType: string;
   locations: string[];
-  hasDescription: boolean;
-  concerns: string[];
 };
 
-const API_PATH = "/api/predict";
-
-function featureLabel(feature: string) {
-  return feature
-    .replace(/^(entity_type|breach_type|location|concern)=/, "")
-    .replaceAll("_", " ");
+function formatCount(value: number) {
+  return new Intl.NumberFormat("en-US", {
+    notation: value >= 1_000_000 ? "compact" : "standard",
+    maximumFractionDigits: value >= 1_000_000 ? 1 : 0,
+  }).format(value);
 }
 
 function percent(value: number) {
@@ -66,15 +46,15 @@ function percent(value: number) {
 }
 
 export default function Home() {
-  const [metadata, setMetadata] = useState<FeatureMeta | null>(null);
-  const [metadataError, setMetadataError] = useState("");
+  const metadata = modelMetadata;
   const [entityType, setEntityType] = useState("Healthcare Provider");
+  const [orgProfile, setOrgProfile] = useState(
+    metadata.org_profiles[0] ?? "Other / Unspecified",
+  );
   const [businessAssociate, setBusinessAssociate] = useState(false);
   const [breachType, setBreachType] = useState("Hacking/IT Incident");
   const [locations, setLocations] = useState<string[]>(["Network Server"]);
-  const [hasDescription, setHasDescription] = useState(false);
-  const [concerns, setConcerns] = useState<string[]>([]);
-  const [prediction, setPrediction] = useState<Prediction | null>(null);
+  const [prediction, setPrediction] = useState<RiskPrediction | null>(null);
   const [predictionProfile, setPredictionProfile] =
     useState<PredictionProfile | null>(null);
   const [error, setError] = useState("");
@@ -82,26 +62,6 @@ export default function Home() {
   const [explanation, setExplanation] = useState("");
   const [explanationError, setExplanationError] = useState("");
   const [isExplaining, setIsExplaining] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(API_PATH, { signal: controller.signal })
-      .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok) {
-          throw new Error(result.error ?? "Could not load model metadata.");
-        }
-        return result as FeatureMeta;
-      })
-      .then(setMetadata)
-      .catch((cause: unknown) => {
-        if (cause instanceof Error && cause.name === "AbortError") return;
-        setMetadataError(
-          cause instanceof Error ? cause.message : "Could not load model metadata.",
-        );
-      });
-    return () => controller.abort();
-  }, []);
 
   const strongestContributions = useMemo(
     () => prediction?.contributions.slice(0, 6) ?? [],
@@ -113,11 +73,10 @@ export default function Home() {
   );
   const currentProfile: PredictionProfile = {
     entityType,
+    orgProfile,
     isBusinessAssociate: businessAssociate,
     breachType,
     locations,
-    hasDescription,
-    concerns,
   };
   const profileIsStale =
     predictionProfile !== null &&
@@ -151,30 +110,21 @@ export default function Home() {
     setIsSubmitting(true);
     const profile: PredictionProfile = {
       entityType,
+      orgProfile,
       isBusinessAssociate: businessAssociate,
       breachType,
       locations: [...locations],
-      hasDescription,
-      concerns: [...concerns],
     };
     try {
-      const response = await fetch(API_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entity_type: profile.entityType,
-          business_associate: profile.isBusinessAssociate,
-          breach_type: profile.breachType,
+      setPrediction(
+        scoreRisk({
+          entityType: profile.entityType,
+          orgProfile: profile.orgProfile,
+          isBusinessAssociate: profile.isBusinessAssociate,
+          breachType: profile.breachType,
           locations: profile.locations,
-          has_description: profile.hasDescription,
-          concerns: profile.concerns.length ? profile.concerns : ["none"],
         }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error ?? "Prediction request failed.");
-      }
-      setPrediction(result as Prediction);
+      );
       setPredictionProfile(profile);
     } catch (cause: unknown) {
       setError(
@@ -197,15 +147,10 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           entityType: predictionProfile.entityType,
+          orgProfile: predictionProfile.orgProfile,
           isBusinessAssociate: predictionProfile.isBusinessAssociate,
           breachType: predictionProfile.breachType,
           location: predictionProfile.locations,
-          concern: predictionProfile.concerns.length
-            ? predictionProfile.concerns
-            : ["none"],
-          probability: prediction.calibrated_probability,
-          baselineRate: prediction.baseline_rate,
-          topFactors: prediction.contributions.slice(0, 6),
         }),
       });
       const result = (await response.json()) as {
@@ -252,20 +197,24 @@ export default function Home() {
           <span className="status-dot" />
           MODEL READY
           <span className="topbar-divider" />
-          <span className="model-version">LIGHTGBM · TREE SHAP</span>
+          <span className="model-version">
+            {metadata.contribution_method === "linear-shap"
+              ? "L2 LOGISTIC · LINEAR-SHAP"
+              : "L2 LOGISTIC · LOG-ODDS"}
+          </span>
         </div>
       </header>
 
       <section className="hero">
         <div className="eyebrow">
           <Activity size={15} />
-          HIPAA MEGA-BREACH RISK
+          HIPAA MEGA-BREACH TRIAGE
         </div>
-        <h1>See risk before it becomes a breach.</h1>
+        <h1>Estimate mega-breach severity at early triage.</h1>
         <p>
-          Estimate the likelihood that an incident affects 100,000 or more
-          individuals, then see which factors are driving the model&apos;s
-          assessment.
+          Estimate the likelihood that a reported HIPAA incident (&ge;500
+          individuals) affects 100,000 or more individuals, then inspect which
+          intake factors drive the score.
         </p>
       </section>
 
@@ -281,17 +230,6 @@ export default function Home() {
             </div>
           </div>
 
-          {metadataError ? (
-            <div className="error-box" role="alert">
-              <CircleHelp size={17} />
-              <span>{metadataError}</span>
-            </div>
-          ) : !metadata ? (
-            <div className="loading-state">
-              <LoaderCircle className="spin" size={20} />
-              Loading model metadata…
-            </div>
-          ) : (
             <>
               <label className="field-label" htmlFor="entity-type">
                 Reporting entity
@@ -302,12 +240,34 @@ export default function Home() {
                   value={entityType}
                   onChange={(event) => setEntityType(event.target.value)}
                 >
-                  {metadata.entity_types.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
+                  {metadata.entity_types
+                    .filter((value) => value !== "Unknown")
+                    .map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
                 </select>
                 <ChevronDown size={17} />
               </div>
+
+              {metadata.org_profiles.length > 0 && (
+                <>
+                  <label className="field-label" htmlFor="org-profile">
+                    Organization profile
+                  </label>
+                  <div className="select-wrap">
+                    <select
+                      id="org-profile"
+                      value={orgProfile}
+                      onChange={(event) => setOrgProfile(event.target.value)}
+                    >
+                      {metadata.org_profiles.map((value) => (
+                        <option key={value}>{value}</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={17} />
+                  </div>
+                </>
+              )}
 
               <label className="field-label" htmlFor="breach-type">
                 Incident type
@@ -318,9 +278,11 @@ export default function Home() {
                   value={breachType}
                   onChange={(event) => setBreachType(event.target.value)}
                 >
-                  {metadata.breach_types.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
+                  {metadata.breach_types
+                    .filter((value) => value !== "Unknown")
+                    .map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
                 </select>
                 <ChevronDown size={17} />
               </div>
@@ -346,68 +308,24 @@ export default function Home() {
                 </div>
               </fieldset>
 
-              <fieldset className="choice-group">
-                <legend>Known risk indicators</legend>
-                <label className="check-option no-concern">
-                  <input
-                    type="checkbox"
-                    checked={concerns.length === 0}
-                    onChange={() => setConcerns([])}
-                  />
-                  <span className="custom-check">
-                    <Check size={13} />
-                  </span>
-                  <span>No known concern selected</span>
-                </label>
-                <div className="choice-grid concerns-grid">
-                  {metadata.concerns.map((value) => (
-                    <label className="check-option" key={value}>
-                      <input
-                        type="checkbox"
-                        checked={concerns.includes(value)}
-                        onChange={() =>
-                          toggleValue(value, concerns, setConcerns)
-                        }
-                      />
-                      <span className="custom-check">
-                        <Check size={13} />
-                      </span>
-                      <span>{value.replaceAll("_", " ")}</span>
-                    </label>
-                  ))}
+              {metadata.has_business_associate_signal && (
+                <div className="toggle-list">
+                  <label className="toggle-row">
+                    <span>
+                      <strong>Business associate involved</strong>
+                      <small>A third-party business associate is involved</small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={businessAssociate}
+                      onChange={(event) =>
+                        setBusinessAssociate(event.target.checked)
+                      }
+                    />
+                    <span className="toggle-switch" />
+                  </label>
                 </div>
-              </fieldset>
-
-              <div className="toggle-list">
-                <label className="toggle-row">
-                  <span>
-                    <strong>Business associate involved</strong>
-                    <small>A third-party business associate is involved</small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={businessAssociate}
-                    onChange={(event) =>
-                      setBusinessAssociate(event.target.checked)
-                    }
-                  />
-                  <span className="toggle-switch" />
-                </label>
-                <label className="toggle-row">
-                  <span>
-                    <strong>Description available</strong>
-                    <small>Incident includes a written description</small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={hasDescription}
-                    onChange={(event) =>
-                      setHasDescription(event.target.checked)
-                    }
-                  />
-                  <span className="toggle-switch" />
-                </label>
-              </div>
+              )}
 
               {error && (
                 <div className="error-box" role="alert">
@@ -419,7 +337,7 @@ export default function Home() {
               <button
                 className="submit-button"
                 type="submit"
-                disabled={!metadata || isSubmitting || isExplaining}
+                disabled={isSubmitting || isExplaining}
               >
                 {isSubmitting ? (
                   <LoaderCircle className="spin" size={18} />
@@ -432,7 +350,6 @@ export default function Home() {
                 Structured selections only · No incident text is collected
               </p>
             </>
-          )}
         </form>
 
         <section className="results-column" aria-live="polite">
@@ -468,6 +385,9 @@ export default function Home() {
                     {aboveBaseline ? "above" : "below"} baseline
                   </span>
                 </div>
+                <div className="log-odds">
+                  {formatLogOdds(prediction.log_odds)}
+                </div>
                 <div className="risk-meter">
                   <span
                     className="risk-meter-value"
@@ -489,9 +409,23 @@ export default function Home() {
                   <span>100%</span>
                 </div>
                 <div className="outcome-note">
-                  Estimated likelihood of an incident affecting{" "}
-                  <strong>100,000+ individuals</strong>.
+                  Estimated likelihood that a reported incident (&ge;500
+                  individuals) affects <strong>100,000+ individuals</strong>.
                 </div>
+                {prediction.size_interval && (
+                  <div className="outcome-note" style={{ marginTop: "0.75rem" }}>
+                    <strong>Expected scale (conformal range):</strong>{" "}
+                    {formatCount(prediction.size_interval.lower_80)} &ndash;{" "}
+                    {formatCount(prediction.size_interval.upper_80)} individuals
+                    (80% target;{" "}
+                    {percent(prediction.size_interval.empirical_coverage_80)}{" "}
+                    2024&ndash;2026 empirical coverage) · Median estimate{" "}
+                    <strong>
+                      {formatCount(prediction.size_interval.point_estimate)}
+                    </strong>
+                    .
+                  </div>
+                )}
               </>
             ) : (
               <div className="empty-result">
@@ -511,7 +445,11 @@ export default function Home() {
               </div>
               <div>
                 <h2>Top model drivers</h2>
-                <p>Exact TreeSHAP contributions to the raw model score</p>
+                <p>
+                  {metadata.contribution_method === "linear-shap"
+                    ? "Exact linear-SHAP contributions to the log-odds score"
+                    : "Additive log-odds term contributions (w × x) from intake features"}
+                </p>
               </div>
             </div>
             {prediction ? (
@@ -521,7 +459,7 @@ export default function Home() {
                   return (
                     <div className="contribution-row" key={item.feature}>
                       <div className="contribution-label">
-                        <span>{featureLabel(item.feature)}</span>
+                        <span>{formatFeatureLabel(item.feature)}</span>
                         <strong className={positive ? "contribution-up" : "contribution-down"}>
                           {positive ? "+" : ""}
                           {item.value.toFixed(3)}
@@ -589,8 +527,8 @@ export default function Home() {
               <CircleHelp size={16} />
             </span>
             <p>
-              Model estimates are decision support, not a legal determination
-              or a substitute for incident response review.
+              This model is decision support and not legal advice, a legal
+              determination, or a substitute for incident response review.
             </p>
           </div>
         </section>
@@ -598,10 +536,10 @@ export default function Home() {
 
       <footer className="page-footer">
         <span>
-          <span className="footer-dot" /> Model service connected
+          <span className="footer-dot" /> Local TypeScript model ready
         </span>
         <span>
-          Historical baseline · {percent(metadata?.positive_rate ?? 0.34635)}
+          Time-weighted baseline · {percent(metadata.baseline_rate)}
         </span>
       </footer>
     </main>

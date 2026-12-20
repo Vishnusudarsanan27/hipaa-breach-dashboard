@@ -460,6 +460,15 @@ input {
   padding: 6px 9px;
 }
 
+.log-odds {
+  color: #687a80;
+  flex-basis: 100%;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-top: -5px;
+}
+
 .risk-comparison.above {
   background: #fff1ed;
   color: #b85941;

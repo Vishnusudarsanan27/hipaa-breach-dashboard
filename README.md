@@ -2,7 +2,8 @@
 
 BreachSignal is a HIPAA mega-breach risk prediction dashboard. It estimates the
 likelihood that a reported incident affects 100,000 or more individuals and
-shows the model's top TreeSHAP feature contributions.
+shows exact linear-SHAP feature contributions for a time-weighted L2 logistic
+regression.
 
 The interface sends structured incident categories and boolean flags only. It
 does not ask for incident descriptions or patient information. Do not submit
@@ -11,42 +12,32 @@ advice, an incident-response determination, or a claim of HIPAA compliance.
 
 ## Run locally
 
-Install the JavaScript dependencies with `npm install`. Start the Python API in
-one terminal:
+Install the JavaScript dependencies with `npm install`, then start Next.js:
 
 ```bash
-python3 api/predict.py
+npm run dev
 ```
 
-In another terminal, start Next.js with its local API proxy enabled:
-
-```bash
-PREDICTION_API_ORIGIN=http://127.0.0.1:8765 npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000). The Python service also
-accepts direct requests at `http://127.0.0.1:8765/api/predict`.
+Open [http://localhost:3000](http://localhost:3000). Scoring runs entirely in
+TypeScript and does not require a Python model service.
 
 ## Prediction API
 
-- `GET /api/predict` returns feature vocabularies and model metadata.
-- `POST /api/predict` accepts `entity_type`, `business_associate`,
-  `breach_type`, `locations`, `has_description`, and `concerns`.
-- Use `["none"]` for `concerns` when no known concern is selected.
-- The response includes the calibrated probability, historical baseline rate,
-  raw score, base value, and SHAP contributions sorted by absolute magnitude.
-
-The Vercel Python function is `api/predict.py`; `vercel.json` bundles the
-`model/` artifacts with it. Locally, the same handler can be run directly with
-Python without additional packages.
+- The dashboard uses `src/data/breach_risk_model.json`.
+- `src/lib/riskEngine.ts` provides pure TypeScript feature-vector construction,
+  probability scoring, and additivity-preserving SHAP contributions.
+- The model uses intake fields only. It does not use `has_description`, web
+  descriptions, post-closure text, or any other post-closure leakage.
+- The response includes calibrated probability, formatted log-odds, historical
+  baseline rate, raw score, base value, and exact sorted contributions.
 
 ## Optional AI summary
 
 The dashboard can request a two-paragraph analyst summary through
 `POST /api/explain`. Configure the server-only `GROQ_API_KEY` environment
 variable to enable it. The route validates incident categories and model
-features against `model/feature_meta.json`; it sends only those structured
-values, the calibrated probability, and top SHAP values to Groq using the
+features and recomputes the prediction server-side; it sends only those
+structured values, the calibrated probability, and top SHAP values to Groq using the
 `qwen/qwen3.8-27b` model. No free-text incident description or PHI is
 collected or forwarded. The dashboard discloses this external transfer next to
 the explicit summary button.
@@ -56,5 +47,4 @@ the explicit summary button.
 ```bash
 npm run lint
 npm run build
-python3 -m unittest discover -s tests
 ```
