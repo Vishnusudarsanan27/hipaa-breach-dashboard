@@ -1,7 +1,0 @@
-{
-  "functions": {
-    "api/predict.py": {
-      "includeFiles": "model/**"
-    }
-  }
-}

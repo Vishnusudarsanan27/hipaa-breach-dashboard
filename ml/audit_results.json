@@ -1,0 +1,152 @@
+{
+  "consort_flow": {
+    "raw_open_rows": 681,
+    "raw_archive_rows": 7442,
+    "raw_combined_rows": 8123,
+    "excluded_missing_or_lt500_affected": 1,
+    "excluded_missing_date": 0,
+    "excluded_duplicates": 5,
+    "excluded_missing_entity_type": 5,
+    "final_clean_rows": 8112,
+    "open_placeholder_500_501_rows": 95,
+    "unique_entities": 6922
+  },
+  "primary_rows": 8017,
+  "primary_mega_rate": 0.1035,
+  "org_profile_distribution": {
+    "Other / Unspecified": 3172,
+    "Vendor / IT / Billing": 1574,
+    "Health System / Hospital": 1156,
+    "Health Plan / Insurer": 1075,
+    "Dental / Small Practice": 659,
+    "Behavioral / Senior / Home Care": 318,
+    "Pharmacy / Lab / Diagnostics": 63
+  },
+  "benchmarks": {
+    "intake_only": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.7616,
+        "pr_auc": 0.216,
+        "brier": 0.0772,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7572,
+        "pr_auc": 0.2674,
+        "brier": 0.1065,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    },
+    "intake_plus_org_profile": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.7669,
+        "pr_auc": 0.227,
+        "brier": 0.0771,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7686,
+        "pr_auc": 0.291,
+        "brier": 0.1051,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    },
+    "leakage_has_desc_and_concerns": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.7618,
+        "pr_auc": 0.2163,
+        "brier": 0.0774,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7359,
+        "pr_auc": 0.2653,
+        "brier": 0.1124,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    },
+    "leakage_text_stripped_tfidf": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.8026,
+        "pr_auc": 0.2923,
+        "brier": 0.0738,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7729,
+        "pr_auc": 0.3153,
+        "brier": 0.1053,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    },
+    "leakage_text_raw_tfidf": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.8026,
+        "pr_auc": 0.2954,
+        "brier": 0.0737,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7728,
+        "pr_auc": 0.3137,
+        "brier": 0.1055,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    }
+  },
+  "placeholder_sensitivity": {
+    "primary_excluding_open_placeholders": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.7669,
+        "pr_auc": 0.227,
+        "brier": 0.0771,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7686,
+        "pr_auc": 0.291,
+        "brier": 0.1051,
+        "base_rate": 0.1338,
+        "n": 2122
+      }
+    },
+    "sensitivity_including_open_placeholders": {
+      "entity_grouped_cv_le2023": {
+        "roc_auc": 0.7669,
+        "pr_auc": 0.227,
+        "brier": 0.0771,
+        "base_rate": 0.0926,
+        "n": 5895
+      },
+      "temporal_holdout_2024_2026": {
+        "roc_auc": 0.7586,
+        "pr_auc": 0.2704,
+        "brier": 0.1032,
+        "base_rate": 0.1281,
+        "n": 2217
+      }
+    }
+  },
+  "conformal_size_intervals": {
+    "calibration_year": 2023,
+    "calibration_n": 744,
+    "test_years": "2024-2026",
+    "test_n": 2122,
+    "q80_log10": 1.1943,
+    "q90_log10": 1.509,
+    "empirical_coverage_80": 0.8695,
+    "empirical_coverage_90": 0.942,
+    "size_rank_roc_auc_for_mega": 0.7515
+  }
+}
